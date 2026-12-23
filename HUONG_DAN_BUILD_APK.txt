@@ -1,0 +1,10 @@
+=== SMARTTUBE REMOTE TV (CHAY TRUC TIEP TREN ANDROID TV / XIAOMI TV) ===
+
+1. Day toan bo thu muc nay len mot repo GitHub moi (giu nguyen .github/workflows/build-apk.yml).
+2. Vao tab Actions -> chon "Build SmartTubeRemoteTV APK" -> bam "Run workflow".
+3. Cho khoang 2-3 phut -> tai file SmartTubeRemoteTV-APK.zip -> giai nen lay app-debug.apk.
+4. Cai app-debug.apk len Android TV / Xiaomi TV (qua USB hoac ADB).
+5. Mo app tren TV:
+   - TV tu chay server noi bo cong 8765 va hien MA QR chuan (ZXing) ngay tren man hinh TV.
+   - Bam "Bat QR noi goc man hinh" (cap quyen Hien thi tren ung dung khac 1 lan) -> mo SmartTube hoac YouTube TV se luon thay QR nho o goc duoi phai.
+   - Dien thoai Android/iPhone cung Wi-Fi quet QR -> nhap ma 12 so (dinh dang XXX XXX XXX XXX) 1 lan -> ca nha dung chung 1 hang doi ngay tren TV!
