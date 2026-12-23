@@ -22,6 +22,12 @@ class LoungeClient(private val context: Context) {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
+    private val pollHttp = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .build()
+    @Volatile var lastAid: Int = 0
+    @Volatile private var lastEndedKey: String = ""
 
     private val remoteId: String = prefs.getString("remote_id", null) ?: UUID.randomUUID().toString().also {
         prefs.edit().putString("remote_id", it).apply()
@@ -143,6 +149,7 @@ class LoungeClient(private val context: Context) {
         return try {
             rid = 1
             ofs = 0
+            lastAid = 0
             val tok = URLEncoder.encode(loungeToken, "UTF-8")
             val url = "https://www.youtube.com/api/lounge/bc/bind" +
                 "?device=REMOTE_CONTROL&id=$remoteId&name=SmartTubeRemoteTV" +
@@ -290,6 +297,56 @@ class LoungeClient(private val context: Context) {
         val ok = playVideoSmart(vid)
         syncNextVideoToTv()
         return ok
+    }
+
+
+    // Giu song phien YouTube Lounge bang GET /bc/bind long-poll (tranh timeout sau ~60 giay)
+    fun pollLongStreamOnce(): Int {
+        if (!paired) return 0
+        if (!connected && !bindHandshake()) return -1
+        return try {
+            val tok = URLEncoder.encode(loungeToken, "UTF-8")
+            val sEnc = URLEncoder.encode(sid, "UTF-8")
+            val gEnc = URLEncoder.encode(gsessionId, "UTF-8")
+            val url = "https://www.youtube.com/api/lounge/bc/bind" +
+                "?device=REMOTE_CONTROL&id=$remoteId&name=SmartTubeRemoteTV" +
+                "&app=youtube-desktop&loungeIdToken=$tok&SID=$sEnc&gsessionid=$gEnc" +
+                "&VER=8&CVER=1&RID=rpc&TYPE=xmlhttp&CI=0&AID=$lastAid"
+            val req = Request.Builder().url(url).get().build()
+            pollHttp.newCall(req).execute().use { resp ->
+                if (resp.code == 400 || resp.code == 404 || resp.code == 410) {
+                    connected = false
+                    return 404
+                }
+                val body = resp.body?.string().orEmpty()
+                if (body.isNotEmpty()) {
+                    // Cap nhat AID lon nhat tu event stream
+                    Regex("""\[(\d+),""").findAll(body).forEach { m ->
+                        val v = m.groupValues[1].toIntOrNull()
+                        if (v != null && v > lastAid) lastAid = v
+                    }
+                    // Neu SmartTube bao ket thuc bai (state == 0), tu chuyen bai trong hang doi hoac tam dung
+                    if (body.contains(""""state":"0"""") || body.contains(""""state":0""")) {
+                        val key = "${currentIndex}_${lastAid}"
+                        if (key != lastEndedKey && !waitingForQueue) {
+                            lastEndedKey = key
+                            val nextIdx = currentIndex + 1
+                            if (nextIdx < getQueue().length()) {
+                                playFromQueueIndex(nextIdx)
+                            } else {
+                                pauseAndWaitForQueue()
+                            }
+                        }
+                    }
+                }
+                200
+            }
+        } catch (_: java.net.SocketTimeoutException) {
+            // Timeout long-poll binh thuong sau 45s -> giu nguyen connected = true de poll lai ngay
+            200
+        } catch (_: Exception) {
+            -1
+        }
     }
 
     fun searchYouTube(query: String): String {

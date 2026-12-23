@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -24,13 +27,18 @@ class RemoteServerService : Service() {
     @Volatile private var keepAlive = true
     @Volatile private var reconnecting = false
     private var reconnectThread: Thread? = null
+    private var pollThread: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
         lounge = LoungeClient(applicationContext)
+        acquireLocks()
         startForegroundNotif()
         startServer()
         startAutoReconnect()
+        startLoungeKeepAlive()
     }
 
     private fun startForegroundNotif() {
@@ -79,6 +87,52 @@ class RemoteServerService : Service() {
         }.apply { isDaemon = true; start() }
     }
 
+
+    private fun acquireLocks() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SmartTubeRemote::WakeLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SmartTubeRemote::WifiLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseLocks() {
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        try { wifiLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+    }
+
+    private fun startLoungeKeepAlive() {
+        pollThread = Thread {
+            while (keepAlive) {
+                try {
+                    if (lounge.paired) {
+                        val code = lounge.pollLongStreamOnce()
+                        if (code == 404) {
+                            lounge.bindHandshake()
+                            Thread.sleep(2000)
+                        } else if (code < 0) {
+                            Thread.sleep(4000)
+                        }
+                    } else {
+                        Thread.sleep(3000)
+                    }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                    try { Thread.sleep(3000) } catch (_: Exception) { break }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return START_STICKY
     }
@@ -86,6 +140,8 @@ class RemoteServerService : Service() {
     override fun onDestroy() {
         keepAlive = false
         reconnectThread?.interrupt()
+        pollThread?.interrupt()
+        releaseLocks()
         server?.stop()
         isRunning = false
         super.onDestroy()
