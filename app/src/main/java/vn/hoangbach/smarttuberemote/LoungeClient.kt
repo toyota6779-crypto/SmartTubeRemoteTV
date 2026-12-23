@@ -38,6 +38,7 @@ class LoungeClient(private val context: Context) {
     @Volatile var lastError: String = ""
     @Volatile var currentIndex: Int = -1
     @Volatile var currentTitle: String = ""
+    @Volatile var waitingForQueue: Boolean = true
 
     val paired: Boolean
         get() = screenId.isNotEmpty() && loungeToken.isNotEmpty()
@@ -230,6 +231,39 @@ class LoungeClient(private val context: Context) {
             lastError = "Không mở được video: ${e.message}"
             false
         }
+    }
+
+
+    fun pauseAndWaitForQueue() {
+        waitingForQueue = true
+        currentTitle = "Hàng đợi hết — Đang tạm dừng chờ bài mới"
+        if (connected) {
+            sendLoungeCommand(mapOf("req0__sc" to "pause"))
+            sendLoungeCommand(mapOf("req0__sc" to "setAutoplayMode", "req0_autoplayMode" to "DISABLED"))
+        }
+    }
+
+    fun playFromQueueIndex(index: Int): Boolean {
+        val q = getQueue()
+        if (index !in 0 until q.length()) {
+            pauseAndWaitForQueue()
+            return false
+        }
+        val item = q.getJSONObject(index)
+        val vid = item.optString("id", "")
+        if (vid.isEmpty()) return false
+        currentIndex = index
+        currentTitle = item.optString("title", vid)
+        waitingForQueue = false
+        val ok = playVideoSmart(vid)
+        // Chi day truoc dung 1 bai ke tiep trong cua so truot (neu con)
+        if (ok && connected && index + 1 < q.length()) {
+            val nextVid = q.getJSONObject(index + 1).optString("id", "")
+            if (nextVid.isNotEmpty()) {
+                sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to nextVid))
+            }
+        }
+        return ok
     }
 
     fun searchYouTube(query: String): String {

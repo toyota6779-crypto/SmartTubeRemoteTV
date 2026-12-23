@@ -73,7 +73,7 @@ class RemoteServerService : Service() {
 
             return when (uri) {
                 "/" -> {
-                    val html = assets.open("remote.html").bufferedReader().use { it.readText() }
+                    val html = assets.open("remote.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
                     newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
                 }
                 "/api/state" -> {
@@ -86,6 +86,7 @@ class RemoteServerService : Service() {
                         put("lanUrl", lanUrl)
                         put("currentIndex", lounge.currentIndex)
                         put("currentTitle", lounge.currentTitle)
+                        put("waitingForQueue", lounge.waitingForQueue)
                         put("queue", lounge.getQueue())
                     }
                     newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", obj.toString())
@@ -120,7 +121,7 @@ class RemoteServerService : Service() {
                             if (a) lounge.sendLoungeCommand(mapOf("req0__sc" to "seekTo", "req0_newTime" to "0"))
                             a
                         }
-                        "next" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "next"))
+                        "next" -> { val n = lounge.currentIndex + 1; if (n < lounge.getQueue().length()) lounge.playFromQueueIndex(n) else { lounge.pauseAndWaitForQueue(); true } }
                         "previous" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "previous"))
                         "volume" -> lounge.setVolumePercent(value.toIntOrNull() ?: 60)
                         "play_video" -> lounge.playVideoSmart(value)
@@ -134,9 +135,21 @@ class RemoteServerService : Service() {
                     newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", obj.toString())
                 }
                 "/api/queue" -> {
-                    val files = HashMap<String, String>()
-                    try { session.parseBody(files) } catch (_: Exception) {}
-                    val bodyStr = files["postData"].orEmpty()
+                    val contentLen = session.headers["content-length"]?.toIntOrNull() ?: 0
+                    val bodyStr = if (contentLen > 0) {
+                        val buf = ByteArray(contentLen)
+                        var readTotal = 0
+                        while (readTotal < contentLen) {
+                            val r = session.inputStream.read(buf, readTotal, contentLen - readTotal)
+                            if (r <= 0) break
+                            readTotal += r
+                        }
+                        String(buf, 0, readTotal, Charsets.UTF_8)
+                    } else {
+                        val files = HashMap<String, String>()
+                        try { session.parseBody(files) } catch (_: Exception) {}
+                        files["postData"].orEmpty()
+                    }
                     val reqObj = try { JSONObject(bodyStr) } catch (_: Exception) { JSONObject() }
                     val action = reqObj.optString("action", "")
                     val q = lounge.getQueue()
@@ -146,10 +159,8 @@ class RemoteServerService : Service() {
                             if (it != null) {
                                 val at = (lounge.currentIndex + 1).coerceAtLeast(0).coerceAtMost(q.length())
                                 val nextArr = insertAt(q, at, it)
-                                lounge.currentIndex = at
-                                lounge.currentTitle = it.optString("title", "")
                                 lounge.saveQueue(nextArr)
-                                lounge.playVideoSmart(it.optString("id", ""))
+                                lounge.playFromQueueIndex(at)
                             }
                         }
                         "add_next" -> {
@@ -158,24 +169,27 @@ class RemoteServerService : Service() {
                                 val at = (lounge.currentIndex + 1).coerceAtLeast(0).coerceAtMost(q.length())
                                 val nextArr = insertAt(q, at, it)
                                 lounge.saveQueue(nextArr)
-                                if (lounge.connected) lounge.sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to it.optString("id", "")))
+                                if (lounge.waitingForQueue || lounge.currentIndex < 0) {
+                                    lounge.playFromQueueIndex(at)
+                                } else if (lounge.connected) {
+                                    lounge.sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to it.optString("id", "")))
+                                }
                             }
                         }
                         "add_end" -> {
                             val it = reqObj.optJSONObject("item")
                             if (it != null) {
+                                val newIdx = q.length()
                                 q.put(it)
                                 lounge.saveQueue(q)
+                                if (lounge.waitingForQueue || lounge.currentIndex < 0) {
+                                    lounge.playFromQueueIndex(newIdx)
+                                }
                             }
                         }
                         "play_index" -> {
                             val idx = reqObj.optInt("index", -1)
-                            if (idx in 0 until q.length()) {
-                                val it = q.getJSONObject(idx)
-                                lounge.currentIndex = idx
-                                lounge.currentTitle = it.optString("title", "")
-                                lounge.playVideoSmart(it.optString("id", ""))
-                            }
+                            lounge.playFromQueueIndex(idx)
                         }
                         "move" -> {
                             val idx = reqObj.optInt("index", -1)
@@ -194,15 +208,21 @@ class RemoteServerService : Service() {
                             val idx = reqObj.optInt("index", -1)
                             if (idx in 0 until q.length()) {
                                 val nextArr = removeAt(q, idx)
-                                if (idx < lounge.currentIndex) lounge.currentIndex--
-                                else if (idx == lounge.currentIndex) lounge.currentIndex = lounge.currentIndex.coerceAtMost(nextArr.length() - 1)
                                 lounge.saveQueue(nextArr)
+                                if (nextArr.length() == 0) {
+                                    lounge.currentIndex = -1
+                                    lounge.pauseAndWaitForQueue()
+                                } else if (idx < lounge.currentIndex) {
+                                    lounge.currentIndex--
+                                } else if (idx == lounge.currentIndex) {
+                                    lounge.currentIndex = lounge.currentIndex.coerceAtMost(nextArr.length() - 1)
+                                }
                             }
                         }
                         "clear" -> {
                             lounge.saveQueue(JSONArray())
                             lounge.currentIndex = -1
-                            lounge.currentTitle = ""
+                            lounge.pauseAndWaitForQueue()
                         }
                     }
                     val resp = JSONObject().apply {
@@ -210,6 +230,7 @@ class RemoteServerService : Service() {
                         put("queue", lounge.getQueue())
                         put("currentIndex", lounge.currentIndex)
                         put("currentTitle", lounge.currentTitle)
+                        put("waitingForQueue", lounge.waitingForQueue)
                     }
                     newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", resp.toString())
                 }

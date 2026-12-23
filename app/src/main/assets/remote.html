@@ -22,12 +22,12 @@ button{border:none;border-radius:11px;padding:10px 13px;background:var(--c2);col
 button:active{transform:scale(.96)}
 button.red{background:var(--red);color:#fff}button.blu{background:var(--blu);color:#fff}button.amb{background:var(--amb);color:#111827}
 button.sm{padding:6px 10px;font-size:12px;border-radius:9px}
-button.ctl{padding:10px 14px;font-size:15px;border-radius:11px;min-width:46px}
+button.ctl{padding:11px 6px;font-size:16px;border-radius:11px;width:100%}
 .now-box{display:flex;flex-direction:column;gap:10px}
-.now-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.now-top{display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .now-title{font-size:16px;font-weight:800;line-height:1.3;word-break:break-word}
 .now-sub{font-size:12px;color:var(--ok);font-weight:600;margin-top:2px}
-.ctl-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ctl-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;width:100%}
 .vol-bar{display:flex;gap:8px;align-items:center;background:var(--c2);padding:8px 10px;border-radius:12px;border:1px solid var(--line)}
 input[type=range]{flex:1;height:6px;accent-color:var(--blu);cursor:pointer;touch-action:none}
 .vol-num{width:40px;text-align:right;font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
@@ -36,12 +36,15 @@ button.flt{border:1px solid var(--line);border-radius:999px;padding:6px 12px;fon
 button.flt.active{background:var(--red);border-color:var(--red);color:#fff}
 .tabs{display:flex;gap:8px;margin-bottom:10px}.tabs button{flex:1}.tabs button.active{background:var(--blu);color:#fff}
 .list{display:flex;flex-direction:column;gap:8px}
-.item{display:flex;gap:10px;align-items:center;background:var(--c2);border:1px solid transparent;border-radius:12px;padding:8px}
+.item{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--c2);border:1px solid transparent;border-radius:12px;padding:9px}
 .item.cur{border-color:var(--ok);background:rgba(34,197,94,.08)}
 .thumb{width:88px;height:50px;object-fit:cover;border-radius:8px;background:#000;flex-shrink:0}
 .meta{flex:1;min-width:0}.ttl{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sub{font-size:11px;color:var(--mu);margin-top:2px}.acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.sub{font-size:11px;color:var(--mu);margin-top:2px}.acts{display:flex;gap:6px;width:100%;justify-content:flex-end}
 .mu{color:var(--mu);font-size:12px}
+.qr{display:none;margin-bottom:12px;padding:12px;border-radius:14px;background:var(--c2);border:1px dashed var(--line);align-items:center;gap:12px;flex-wrap:wrap}
+.qr.open{display:flex}
+#qrc{background:#fff;border-radius:8px;padding:4px;width:150px;height:150px;image-rendering:pixelated}
 .badge{font-size:11px;background:var(--red);color:#fff;padding:1px 7px;border-radius:999px;margin-left:4px}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(16px);background:#1e293b;color:#fff;border:1px solid #334155;padding:9px 15px;border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all .2s ease;z-index:50}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -53,6 +56,7 @@ button.flt.active{background:var(--red);border-color:var(--red);color:#fff}
     <div class="brand"><span id="dot" class="dot"></span><span>SmartTube Remote TV</span></div>
     <div class="hdr-btns">
       <button id="btnDisc" class="sm" style="display:none" onclick="discTV()">Đổi TV / Ngắt</button>
+      <button class="sm" onclick="toggleQR()">QR chia sẻ Wi-Fi</button>
     </div>
   </div>
 
@@ -62,6 +66,15 @@ button.flt.active{background:var(--red);border-color:var(--red);color:#fff}
       <button class="red" onclick="pairTV()">Liên kết</button>
     </div>
     <div id="st" class="mu" style="margin-top:8px">Trên TV: SmartTube → Cài đặt → Điều khiển từ xa → Thêm thiết bị (4 nhóm × 3 số).</div>
+  </div>
+
+  <div id="qrBox" class="qr">
+    <canvas id="qrc" width="180" height="180"></canvas>
+    <div style="flex:1;min-width:150px">
+      <div style="font-size:13px;font-weight:700">Quét bằng điện thoại cùng Wi-Fi</div>
+      <div id="lan" class="mu" style="margin-top:4px;word-break:break-all"></div>
+      <div class="mu" style="margin-top:4px">Cả nhà cùng quét sẽ vào chung 1 hàng đợi ngay trên TV.</div>
+    </div>
   </div>
 
   <div id="nowCard" class="card now-box">
@@ -121,6 +134,30 @@ button.flt.active{background:var(--red);border-color:var(--red);color:#fff}
 <div id="toast" class="toast"></div>
 
 <script>
+
+let lanUrl='';
+function toggleQR(){document.getElementById('qrBox').classList.toggle('open');if(lanUrl||location.href)drawQR(lanUrl||location.href)}
+function qrEncode(t){const b=[];for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);if(c<128)b.push(c);else if(c<2048)b.push(192|(c>>6),128|(c&63));else b.push(224|(c>>12),128|((c>>6)&63),128|(c&63))}
+const V=[[1,19,7,[]],[2,34,10,[6,18]],[3,55,15,[6,22]],[4,80,20,[6,26]]];const vi=V.find(v=>b.length+2<=v[1])||V[3];const[ver,dc,ecL,al]=vi;const sz=17+ver*4;
+const ex=new Uint8Array(512),lg=new Uint8Array(256);let vx=1;for(let i=0;i<255;i++){ex[i]=vx;lg[vx]=i;vx<<=1;if(vx&256)vx^=285}for(let i=255;i<512;i++)ex[i]=ex[i-255];
+const mul=(a,q)=>(a&&q)?ex[lg[a]+lg[q]]:0;let gen=[1];for(let i=0;i<ecL;i++){const nx=new Array(gen.length+1).fill(0);for(let j=0;j<gen.length;j++){nx[j]^=gen[j];nx[j+1]^=mul(gen[j],ex[i])}gen=nx}
+const bi=[],pb=(v,n)=>{for(let i=n-1;i>=0;i--)bi.push((v>>i)&1)};pb(4,4);pb(b.length,8);for(const x of b)pb(x,8);for(let i=0;i<4&&bi.length<dc*8;i++)bi.push(0);while(bi.length%8)bi.push(0);
+const da=[];for(let i=0;i<bi.length;i+=8){let x=0;for(let j=0;j<8;j++)x=(x<<1)|bi[i+j];da.push(x)}let pi=0;while(da.length<dc)da.push(pi++%2?17:236);
+const ec=new Array(ecL).fill(0);for(const x of da){const f=x^ec.shift();ec.push(0);for(let j=0;j<ecL;j++)ec[j]^=mul(gen[j+1],f)}const all=da.concat(ec);
+const m=Array.from({length:sz},()=>new Int8Array(sz).fill(-1)),fn=Array.from({length:sz},()=>new Uint8Array(sz));
+const sm=(r,c,v,k)=>{if(r>=0&&c>=0&&r<sz&&c<sz){m[r][c]=v?1:0;if(k)fn[r][c]=1}};
+const pf=(r0,c0)=>{for(let dr=-1;dr<=7;dr++)for(let dc2=-1;dc2<=7;dc2++){const dk=dr>=0&&dr<=6&&dc2>=0&&dc2<=6&&(dr===0||dr===6||dc2===0||dc2===6||(dr>=2&&dr<=4&&dc2>=2&&dc2<=4));sm(r0+dr,c0+dc2,dk,1)}};
+pf(0,0);pf(0,sz-7);pf(sz-7,0);for(let i=8;i<sz-8;i++){sm(6,i,i%2===0,1);sm(i,6,i%2===0,1)}sm(sz-8,8,1,1);
+if(al.length>=2){const a=al[al.length-1];for(let dr=-2;dr<=2;dr++)for(let dc2=-2;dc2<=2;dc2++)sm(a+dr,a+dc2,Math.max(Math.abs(dr),Math.abs(dc2))!==1,1)}
+for(let i=0;i<9;i++){if(!fn[8][i])sm(8,i,0,1);if(!fn[i][8])sm(i,8,0,1)}for(let i=0;i<8;i++){if(!fn[8][sz-1-i])sm(8,sz-1-i,0,1);if(!fn[sz-1-i][8])sm(sz-1-i,8,0,1)}
+let idx=0,tb=all.length*8,up=true;for(let col=sz-1;col>=1;col-=2){if(col===6)col=5;for(let k=0;k<sz;k++){const r=up?sz-1-k:k;for(let d=0;d<2;d++){const c=col-d;if(fn[r][c])continue;let bt=idx<tb?(all[idx>>3]>>(7-(idx&7)))&1:0;idx++;if((r+c)%2===0)bt^=1;m[r][c]=bt}}up=!up}
+const fm=0x77c4,fb=i=>(fm>>i)&1;sm(8,0,fb(14),1);sm(8,1,fb(13),1);sm(8,2,fb(12),1);sm(8,3,fb(11),1);sm(8,4,fb(10),1);sm(8,5,fb(9),1);sm(8,7,fb(8),1);sm(8,8,fb(7),1);
+sm(7,8,fb(6),1);sm(5,8,fb(5),1);sm(4,8,fb(4),1);sm(3,8,fb(3),1);sm(2,8,fb(2),1);sm(1,8,fb(1),1);sm(0,8,fb(0),1);
+for(let i=0;i<7;i++)sm(sz-1-i,8,fb(14-i),1);for(let i=0;i<8;i++)sm(8,sz-8+i,fb(7-i),1);return m}
+function drawQR(txt){if(!txt)return;const m=qrEncode(txt),n=m.length,pad=4,tot=n+pad*2,c=document.getElementById('qrc'),x=c.getContext('2d'),sc=Math.floor(180/tot)||4;
+const real=tot*sc;c.width=real;c.height=real;x.fillStyle='#ffffff';x.fillRect(0,0,real,real);x.fillStyle='#000000';
+for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(m[r][k]===1)x.fillRect((k+pad)*sc,(r+pad)*sc,sc,sc)}
+
 let flt='',q=[],cur=-1,isDraggingVol=false,volCooldownUntil=0,volTimer=null,lastSentVol=-1,prevVol=60,isMuted=false;
 const toastEl=document.getElementById('toast');
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -139,7 +176,10 @@ async function state(){
       vs.value=s.volume;vv.textContent=s.volume+'%';isMuted=s.volume===0;btnMute.textContent=isMuted?'🔇':'🔊';
     }
     q=s.queue||[];cur=s.currentIndex;renderQ();
+    if(s.lanUrl && s.lanUrl!==lanUrl){lanUrl=s.lanUrl;document.getElementById('lan').textContent=lanUrl;drawQR(lanUrl);}
     if(s.currentTitle) nt.textContent=s.currentTitle;
+    if(s.waitingForQueue){ns.style.color='#f59e0b';ns.textContent='Hàng đợi hết — Đang tạm dừng chờ bài mới';}
+    else if(s.connected){ns.style.color='#22c55e';}
     if(s.connected) ns.textContent='Đã kết nối: '+(s.screenName||'SmartTube TV');
     else if(s.lastError) st.textContent='Lỗi: '+s.lastError;
   }catch(e){}
@@ -186,17 +226,17 @@ async function search(){
       out.push({id:v.videoId,title:t,channel:ch,dur:dur,thumb:th});return}for(const k in n)walk(n[k])}}walk(data);
     if(!out.length){res.innerHTML='<div class="mu">Không tìm thấy kết quả.</div>';return}
     window._res=out;
-    res.innerHTML=out.map((it,i)=>`<div class="item"><img class="thumb" src="${esc(it.thumb)}" loading="lazy"/><div class="meta"><div class="ttl">${esc(it.title)}</div><div class="sub">${esc(it.channel)} • ${esc(it.dur)}</div></div><div class="acts"><button class="sm red" onclick='queueOp({action:"play_now",item:window._res[${i}]})'>Phát</button><button class="sm blu" onclick='queueOp({action:"add_next",item:window._res[${i}]})'>Ưu tiên</button><button class="sm" onclick='queueOp({action:"add_end",item:window._res[${i}]})'>+Chờ</button></div></div>`).join('');
+    res.innerHTML=out.map((it,i)=>`<div class="item"><img class="thumb" src="${esc(it.thumb)}" loading="lazy"/><div class="meta"><div class="ttl">${esc(it.title)}</div><div class="sub">${esc(it.channel)} • ${esc(it.dur)}</div></div><div class="acts"><button class="sm blu" onclick='queueOp({action:"add_end",item:window._res[${i}]});toast("Đã thêm vào hàng đợi")'>+Hàng đợi</button><button class="sm" onclick='queueOp({action:"add_next",item:window._res[${i}]});toast("Đã ưu tiên phát tiếp")'>Ưu tiên</button><button class="sm red" onclick='queueOp({action:"play_now",item:window._res[${i}]})'>Phát</button></div></div>`).join('');
   }catch(e){res.innerHTML='<div class="mu">Lỗi tìm kiếm.</div>'}
 }
 
 async function queueOp(payload){
-  const r=await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const r=await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(payload)});
   const d=await r.json();
   q=d.queue||[];cur=d.currentIndex;if(d.currentTitle)nt.textContent=d.currentTitle;
   renderQ();
 }
-function nextQ(){if(cur+1<q.length)queueOp({action:'play_index',index:cur+1});else cmd('next')}
+function nextQ(){if(cur+1<q.length)queueOp({action:'play_index',index:cur+1});else{cmd('next');toast('Đã hết hàng đợi — TV đã tạm dừng chờ bài mới');}}
 function prevQ(){if(cur-1>=0)queueOp({action:'play_index',index:cur-1});else cmd('previous')}
 function renderQ(){
   qc.textContent=q.length;
