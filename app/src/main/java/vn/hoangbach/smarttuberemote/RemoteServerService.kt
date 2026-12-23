@@ -21,12 +21,16 @@ class RemoteServerService : Service() {
     }
 
     private var server: WebServer? = null
+    @Volatile private var keepAlive = true
+    @Volatile private var reconnecting = false
+    private var reconnectThread: Thread? = null
 
     override fun onCreate() {
         super.onCreate()
         lounge = LoungeClient(applicationContext)
         startForegroundNotif()
         startServer()
+        startAutoReconnect()
     }
 
     private fun startForegroundNotif() {
@@ -57,7 +61,31 @@ class RemoteServerService : Service() {
         }
     }
 
+    // Tu dong ket noi lai ngam moi 15 giay neu da luu token TV (khong phai nhap lai ma khi thoat app)
+    private fun startAutoReconnect() {
+        keepAlive = true
+        reconnectThread = Thread {
+            while (keepAlive) {
+                try {
+                    if (lounge.paired && !lounge.connected) {
+                        lounge.bindHandshake()
+                    }
+                    Thread.sleep(15000)
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
     override fun onDestroy() {
+        keepAlive = false
+        reconnectThread?.interrupt()
         server?.stop()
         isRunning = false
         super.onDestroy()
@@ -77,6 +105,11 @@ class RemoteServerService : Service() {
                     newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
                 }
                 "/api/state" -> {
+                    // Neu da luu ma TV ma mat phien, tu kich hoat ket noi lai ngam
+                    if (lounge.paired && !lounge.connected && !reconnecting) {
+                        reconnecting = true
+                        Thread { try { lounge.bindHandshake() } finally { reconnecting = false } }.start()
+                    }
                     val obj = JSONObject().apply {
                         put("paired", lounge.paired)
                         put("connected", lounge.connected)
@@ -88,6 +121,15 @@ class RemoteServerService : Service() {
                         put("currentTitle", lounge.currentTitle)
                         put("waitingForQueue", lounge.waitingForQueue)
                         put("queue", lounge.getQueue())
+                    }
+                    newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", obj.toString())
+                }
+                "/api/reconnect" -> {
+                    val ok = if (lounge.paired) lounge.bindHandshake() else false
+                    val obj = JSONObject().apply {
+                        put("ok", ok)
+                        put("connected", lounge.connected)
+                        put("error", lounge.lastError)
                     }
                     newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", obj.toString())
                 }
@@ -114,15 +156,26 @@ class RemoteServerService : Service() {
                     val action = parms["action"].orEmpty()
                     val value = parms["value"].orEmpty()
                     val ok = when (action) {
-                        "play" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "play"))
+                        "play" -> {
+                            lounge.waitingForQueue = false
+                            lounge.sendLoungeCommand(mapOf("req0__sc" to "play"))
+                        }
                         "pause" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "pause"))
                         "stop" -> {
                             val a = lounge.sendLoungeCommand(mapOf("req0__sc" to "pause"))
                             if (a) lounge.sendLoungeCommand(mapOf("req0__sc" to "seekTo", "req0_newTime" to "0"))
                             a
                         }
-                        "next" -> { val n = lounge.currentIndex + 1; if (n < lounge.getQueue().length()) lounge.playFromQueueIndex(n) else { lounge.pauseAndWaitForQueue(); true } }
-                        "previous" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "previous"))
+                        "next" -> {
+                            val n = lounge.currentIndex + 1
+                            if (n < lounge.getQueue().length()) lounge.playFromQueueIndex(n)
+                            else { lounge.pauseAndWaitForQueue(); true }
+                        }
+                        "previous" -> {
+                            val p = lounge.currentIndex - 1
+                            if (p >= 0) lounge.playFromQueueIndex(p)
+                            else lounge.sendLoungeCommand(mapOf("req0__sc" to "previous"))
+                        }
                         "volume" -> lounge.setVolumePercent(value.toIntOrNull() ?: 60)
                         "play_video" -> lounge.playVideoSmart(value)
                         "add" -> lounge.sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to value))
@@ -135,21 +188,10 @@ class RemoteServerService : Service() {
                     newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", obj.toString())
                 }
                 "/api/queue" -> {
-                    val contentLen = session.headers["content-length"]?.toIntOrNull() ?: 0
-                    val bodyStr = if (contentLen > 0) {
-                        val buf = ByteArray(contentLen)
-                        var readTotal = 0
-                        while (readTotal < contentLen) {
-                            val r = session.inputStream.read(buf, readTotal, contentLen - readTotal)
-                            if (r <= 0) break
-                            readTotal += r
-                        }
-                        String(buf, 0, readTotal, Charsets.UTF_8)
-                    } else {
-                        val files = HashMap<String, String>()
-                        try { session.parseBody(files) } catch (_: Exception) {}
-                        files["postData"].orEmpty()
-                    }
+                    // Dung session.parseBody(files) on dinh tren moi trinh duyet (client gui JSON ASCII \uXXXX nen 100% khong vo font UTF-8)
+                    val files = HashMap<String, String>()
+                    try { session.parseBody(files) } catch (_: Exception) {}
+                    val bodyStr = files["postData"].orEmpty()
                     val reqObj = try { JSONObject(bodyStr) } catch (_: Exception) { JSONObject() }
                     val action = reqObj.optString("action", "")
                     val q = lounge.getQueue()
@@ -171,8 +213,8 @@ class RemoteServerService : Service() {
                                 lounge.saveQueue(nextArr)
                                 if (lounge.waitingForQueue || lounge.currentIndex < 0) {
                                     lounge.playFromQueueIndex(at)
-                                } else if (lounge.connected) {
-                                    lounge.sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to it.optString("id", "")))
+                                } else {
+                                    lounge.syncNextVideoToTv()
                                 }
                             }
                         }
@@ -184,6 +226,8 @@ class RemoteServerService : Service() {
                                 lounge.saveQueue(q)
                                 if (lounge.waitingForQueue || lounge.currentIndex < 0) {
                                     lounge.playFromQueueIndex(newIdx)
+                                } else {
+                                    lounge.syncNextVideoToTv()
                                 }
                             }
                         }
@@ -202,6 +246,7 @@ class RemoteServerService : Service() {
                                 if (lounge.currentIndex == idx) lounge.currentIndex = j
                                 else if (lounge.currentIndex == j) lounge.currentIndex = idx
                                 lounge.saveQueue(q)
+                                lounge.syncNextVideoToTv()
                             }
                         }
                         "remove" -> {
@@ -214,8 +259,12 @@ class RemoteServerService : Service() {
                                     lounge.pauseAndWaitForQueue()
                                 } else if (idx < lounge.currentIndex) {
                                     lounge.currentIndex--
+                                    lounge.syncNextVideoToTv()
                                 } else if (idx == lounge.currentIndex) {
                                     lounge.currentIndex = lounge.currentIndex.coerceAtMost(nextArr.length() - 1)
+                                    lounge.syncNextVideoToTv()
+                                } else {
+                                    lounge.syncNextVideoToTv()
                                 }
                             }
                         }

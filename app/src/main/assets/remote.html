@@ -27,7 +27,7 @@ button.ctl{padding:11px 6px;font-size:16px;border-radius:11px;width:100%}
 .now-top{display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .now-title{font-size:16px;font-weight:800;line-height:1.3;word-break:break-word}
 .now-sub{font-size:12px;color:var(--ok);font-weight:600;margin-top:2px}
-.ctl-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;width:100%}
+.ctl-bar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%}
 .vol-bar{display:flex;gap:8px;align-items:center;background:var(--c2);padding:8px 10px;border-radius:12px;border:1px solid var(--line)}
 input[type=range]{flex:1;height:6px;accent-color:var(--blu);cursor:pointer;touch-action:none}
 .vol-num{width:40px;text-align:right;font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
@@ -86,8 +86,7 @@ button.flt.active{background:var(--red);border-color:var(--red);color:#fff}
       <div class="ctl-bar">
         <button class="ctl" title="Lùi bài" onclick="prevQ()">⏮</button>
         <button class="ctl red" title="Phát" onclick="cmd('play')">▶</button>
-        <button class="ctl" title="Tạm dừng" onclick="cmd('pause')">⏸</button>
-        <button class="ctl amb" title="Dừng hẳn" onclick="cmd('stop')">⏹</button>
+        <button class="ctl amb" title="Tạm dừng" onclick="cmd('pause')">⏸</button>
         <button class="ctl" title="Qua bài" onclick="nextQ()">⏭</button>
       </div>
     </div>
@@ -164,13 +163,13 @@ function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>toastEl.classList.remove('show'),2000)}
 function fmtCodeInput(el){const d=el.value.replace(/\D+/g,'').slice(0,12);el.value=d.replace(/(\d{3})(?=\d)/g,'$1 ')}
 function sw(t){pS.style.display=t==='s'?'block':'none';pQ.style.display=t==='q'?'block':'none';tS.classList.toggle('active',t==='s');tQ.classList.toggle('active',t==='q')}
-function setF(b){document.querySelectorAll('.flt').forEach(x=>x.classList.remove('active'));b.classList.add('active');flt=b.dataset.f;if(sq.value.trim())search()}
+function setF(b){document.querySelectorAll('.flt').forEach(x=>x.classList.remove('active'));b.classList.add('active');flt=b.dataset.f;search()}
 
 async function state(){
   try{
     const r=await fetch('/api/state');const s=await r.json();
     dot.classList.toggle('ok',s.connected);
-    pairCard.style.display=s.connected?'none':'block';
+    pairCard.style.display=s.paired?'none':'block';
     btnDisc.style.display=s.paired?'inline-block':'none';
     if(!isDraggingVol && Date.now()>volCooldownUntil){
       vs.value=s.volume;vv.textContent=s.volume+'%';isMuted=s.volume===0;btnMute.textContent=isMuted?'🔇':'🔊';
@@ -181,6 +180,7 @@ async function state(){
     if(s.waitingForQueue){ns.style.color='#f59e0b';ns.textContent='Hàng đợi hết — Đang tạm dừng chờ bài mới';}
     else if(s.connected){ns.style.color='#22c55e';}
     if(s.connected) ns.textContent='Đã kết nối: '+(s.screenName||'SmartTube TV');
+    else if(s.paired && !s.connected){ns.style.color='#f59e0b';ns.textContent='Đang tự động kết nối lại với '+(s.screenName||'SmartTube TV')+'...';}
     else if(s.lastError) st.textContent='Lỗi: '+s.lastError;
   }catch(e){}
 }
@@ -218,8 +218,16 @@ function toggleMute(){if(!isMuted){prevVol=parseInt(vs.value,10)||60;sendVol(0,t
 async function search(){
   const term=(sq.value.trim()+' '+flt).trim();if(!term)return;
   res.innerHTML='<div class="mu">Đang tìm...</div>';
+  const ac=new AbortController();
+  const to=setTimeout(()=>ac.abort(),15000);
   try{
-    const r=await fetch('/api/search?q='+encodeURIComponent(term));const data=await r.json();const out=[],seen=new Set();
+    const r=await fetch('/api/search?q='+encodeURIComponent(term),{signal:ac.signal});
+    clearTimeout(to);
+    const txt=await r.text();
+    let data={};
+    try{data=JSON.parse(txt)}catch(pe){res.innerHTML='<div class="mu">Phản hồi tìm kiếm lỗi JSON.</div>';return}
+    if(data.error){res.innerHTML='<div class="mu">'+esc(data.error)+'</div>';return}
+    const out=[],seen=new Set();
     function walk(n){if(out.length>=20||!n)return;if(Array.isArray(n)){for(const e of n)walk(e);return}if(typeof n==='object'){const v=n.videoRenderer;if(v&&v.videoId&&!seen.has(v.videoId)){seen.add(v.videoId);
       const t=(v.title&&v.title.runs||[]).map(z=>z.text).join('');const ch=(v.ownerText&&v.ownerText.runs||[]).map(z=>z.text).join('');
       const dur=(v.lengthText&&v.lengthText.simpleText)||'LIVE';const th=(v.thumbnail&&v.thumbnail.thumbnails&&v.thumbnail.thumbnails.slice(-1)[0].url)||('https://i.ytimg.com/vi/'+v.videoId+'/hqdefault.jpg');
@@ -227,11 +235,12 @@ async function search(){
     if(!out.length){res.innerHTML='<div class="mu">Không tìm thấy kết quả.</div>';return}
     window._res=out;
     res.innerHTML=out.map((it,i)=>`<div class="item"><img class="thumb" src="${esc(it.thumb)}" loading="lazy"/><div class="meta"><div class="ttl">${esc(it.title)}</div><div class="sub">${esc(it.channel)} • ${esc(it.dur)}</div></div><div class="acts"><button class="sm blu" onclick='queueOp({action:"add_end",item:window._res[${i}]});toast("Đã thêm vào hàng đợi")'>+Hàng đợi</button><button class="sm" onclick='queueOp({action:"add_next",item:window._res[${i}]});toast("Đã ưu tiên phát tiếp")'>Ưu tiên</button><button class="sm red" onclick='queueOp({action:"play_now",item:window._res[${i}]})'>Phát</button></div></div>`).join('');
-  }catch(e){res.innerHTML='<div class="mu">Lỗi tìm kiếm.</div>'}
+  }catch(e){clearTimeout(to);res.innerHTML='<div class="mu">Lỗi tìm kiếm: '+esc(e.name==='AbortError'?'Hết thời gian chờ (15s)':e.message)+'</div>'}
 }
 
+function toAsciiJson(o){return JSON.stringify(o).replace(/[\u007f-\uffff]/g,c=>'\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4))}
 async function queueOp(payload){
-  const r=await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(payload)});
+  const r=await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:toAsciiJson(payload)});
   const d=await r.json();
   q=d.queue||[];cur=d.currentIndex;if(d.currentTitle)nt.textContent=d.currentTitle;
   renderQ();

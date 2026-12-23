@@ -36,12 +36,21 @@ class LoungeClient(private val context: Context) {
     @Volatile var ofs: Int = 0
     @Volatile var connected: Boolean = false
     @Volatile var lastError: String = ""
-    @Volatile var currentIndex: Int = -1
-    @Volatile var currentTitle: String = ""
-    @Volatile var waitingForQueue: Boolean = true
+    @Volatile var currentIndex: Int = prefs.getInt("current_index", -1)
+    @Volatile var currentTitle: String = prefs.getString("current_title", "") ?: ""
+    @Volatile var waitingForQueue: Boolean = prefs.getBoolean("waiting_for_queue", true)
+    @Volatile var tvNextVideoId: String = ""
 
     val paired: Boolean
         get() = screenId.isNotEmpty() && loungeToken.isNotEmpty()
+
+    private fun savePlaybackState() {
+        prefs.edit()
+            .putInt("current_index", currentIndex)
+            .putString("current_title", currentTitle)
+            .putBoolean("waiting_for_queue", waitingForQueue)
+            .apply()
+    }
 
     @Synchronized
     fun getQueue(): JSONArray {
@@ -122,6 +131,7 @@ class LoungeClient(private val context: Context) {
         screenName = ""
         sid = ""
         gsessionId = ""
+        tvNextVideoId = ""
         connected = false
         lastError = ""
         prefs.edit().remove("screen_id").remove("lounge_token").remove("screen_name").apply()
@@ -198,10 +208,10 @@ class LoungeClient(private val context: Context) {
     }
 
     fun playVideoSmart(videoId: String): Boolean {
+        if (paired && !connected) bindHandshake()
         if (connected && sendLoungeCommand(mapOf("req0__sc" to "setPlaylist", "req0_videoId" to videoId, "req0_currentTime" to "0"))) {
             return true
         }
-        // Fallback: mo thang video bang SmartTube / YouTube Intent ngay tren TV
         return try {
             val uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
             val smartTubePkgs = listOf(
@@ -233,10 +243,30 @@ class LoungeClient(private val context: Context) {
         }
     }
 
+    // Cua so truot chuan: luon dong bo dung 1 bai ke tiep len SmartTube ma khong cat bai dang hat
+    fun syncNextVideoToTv() {
+        if (!connected) return
+        val q = getQueue()
+        val desiredNext = if (currentIndex >= 0 && currentIndex + 1 < q.length()) {
+            q.getJSONObject(currentIndex + 1).optString("id", "")
+        } else ""
+        if (desiredNext == tvNextVideoId) return
+        if (tvNextVideoId.isNotEmpty()) {
+            sendLoungeCommand(mapOf("req0__sc" to "removeVideo", "req0_videoId" to tvNextVideoId))
+            tvNextVideoId = ""
+        }
+        if (desiredNext.isNotEmpty()) {
+            if (sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to desiredNext))) {
+                tvNextVideoId = desiredNext
+            }
+        }
+    }
 
     fun pauseAndWaitForQueue() {
         waitingForQueue = true
+        tvNextVideoId = ""
         currentTitle = "Hàng đợi hết — Đang tạm dừng chờ bài mới"
+        savePlaybackState()
         if (connected) {
             sendLoungeCommand(mapOf("req0__sc" to "pause"))
             sendLoungeCommand(mapOf("req0__sc" to "setAutoplayMode", "req0_autoplayMode" to "DISABLED"))
@@ -255,37 +285,40 @@ class LoungeClient(private val context: Context) {
         currentIndex = index
         currentTitle = item.optString("title", vid)
         waitingForQueue = false
+        tvNextVideoId = ""
+        savePlaybackState()
         val ok = playVideoSmart(vid)
-        // Chi day truoc dung 1 bai ke tiep trong cua so truot (neu con)
-        if (ok && connected && index + 1 < q.length()) {
-            val nextVid = q.getJSONObject(index + 1).optString("id", "")
-            if (nextVid.isNotEmpty()) {
-                sendLoungeCommand(mapOf("req0__sc" to "addVideo", "req0_videoId" to nextVid))
-            }
-        }
+        syncNextVideoToTv()
         return ok
     }
 
     fun searchYouTube(query: String): String {
+        if (query.trim().isEmpty()) return """{"error":"Từ khóa trống"}"""
         return try {
             val payload = JSONObject().apply {
                 put("context", JSONObject().put("client", JSONObject().apply {
                     put("hl", "vi")
                     put("gl", "VN")
                     put("clientName", "WEB")
-                    put("clientVersion", "2.20250101.00.00")
+                    put("clientVersion", "2.20250301.00.00")
                 }))
-                put("query", query)
+                put("query", query.trim())
             }.toString()
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
-                .post(payload.toRequestBody("application/json".toMediaType()))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en;q=0.8")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             http.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() ?: "{}" else "{}"
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful && body.startsWith("{")) body
+                else JSONObject().put("error", "YouTube trả về HTTP ${resp.code}").toString()
             }
-        } catch (_: Exception) {
-            "{}"
+        } catch (e: Exception) {
+            JSONObject().put("error", "Lỗi mạng TV: ${e.message ?: "không xác định"}").toString()
         }
     }
 }
