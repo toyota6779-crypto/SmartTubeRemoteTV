@@ -59,11 +59,20 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 12, 12, 12)
         }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logoIv = ImageView(this).apply {
+            setImageResource(R.drawable.app_logo_tv)
+        }
+        titleRow.addView(logoIv, LinearLayout.LayoutParams(68, 68).apply { setMargins(0, 0, 16, 0) })
         val title = TextView(this).apply {
             text = "SmartTube Remote TV"
             textSize = 28f
             setTextColor(Color.WHITE)
         }
+        titleRow.addView(title)
         val sub = TextView(this).apply {
             text = "Quét mã QR bằng điện thoại cùng Wi-Fi để chọn bài, lọc nhạc và điều khiển SmartTube / YouTube."
             textSize = 16f
@@ -83,14 +92,14 @@ class MainActivity : AppCompatActivity() {
         }
         val btnSmartTube = Button(this).apply {
             text = "Mở SmartTube"
-            setOnClickListener { openApp("com.liskovsoft.smarttubetv") }
+            setOnClickListener { openAnyApp(listOf("org.smarttube.stable","org.smarttube.beta","com.teamsmart.videomanager.tv","com.liskovsoft.smarttubetv","com.liskovsoft.smarttubetv.beta","org.smarttube.fdroid"), "SmartTube") }
         }
         val btnYouTube = Button(this).apply {
             text = "Mở YouTube TV"
-            setOnClickListener { openApp("com.google.android.youtube.tv") }
+            setOnClickListener { openAnyApp(listOf("com.google.android.youtube.tv","com.google.android.youtube","com.amazon.firetv.youtube"), "YouTube TV") }
         }
 
-        right.addView(title)
+        right.addView(titleRow)
         right.addView(sub)
         right.addView(tvStatus)
         val blp = LinearLayout.LayoutParams(420, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -99,6 +108,13 @@ class MainActivity : AppCompatActivity() {
         right.addView(btnOverlay, blp)
         right.addView(btnSmartTube, blp)
         right.addView(btnYouTube, blp)
+        val credit = TextView(this).apply {
+            text = "Tác giả: Thanh Nguyễn  •  ĐT: 0922336779 - 0923236779"
+            textSize = 14f
+            setTextColor(Color.parseColor("#94a3b8"))
+            setPadding(0, 16, 0, 0)
+        }
+        right.addView(credit)
 
         root.addView(left)
         root.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -121,14 +137,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openApp(pkg: String) {
-        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
-            ?: packageManager.getLaunchIntentForPackage(pkg)
-        if (intent != null) {
-            startActivity(intent)
-        } else {
-            Toast.makeText(this, "Chưa cài ứng dụng: $pkg", Toast.LENGTH_SHORT).show()
+    private fun openAnyApp(pkgs: List<String>, label: String) {
+        for (pkg in pkgs) {
+            val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                ?: packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                startActivity(intent)
+                return
+            }
         }
+        Toast.makeText(this, "Không tìm thấy $label trên TV", Toast.LENGTH_LONG).show()
     }
 
     override fun onResume() {

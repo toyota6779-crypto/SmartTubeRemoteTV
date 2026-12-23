@@ -203,20 +203,29 @@ class LoungeClient(private val context: Context) {
         // Fallback: mo thang video bang SmartTube / YouTube Intent ngay tren TV
         return try {
             val uri = Uri.parse("https://www.youtube.com/watch?v=$videoId")
-            val stIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage("com.liskovsoft.smarttubetv")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (stIntent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(stIntent)
-                true
-            } else {
-                val ytIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            val smartTubePkgs = listOf(
+                "org.smarttube.stable",
+                "org.smarttube.beta",
+                "com.teamsmart.videomanager.tv",
+                "com.liskovsoft.smarttubetv",
+                "com.liskovsoft.smarttubetv.beta",
+                "org.smarttube.fdroid"
+            )
+            for (pkg in smartTubePkgs) {
+                val stIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage(pkg)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(ytIntent)
-                true
+                if (stIntent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(stIntent)
+                    return true
+                }
             }
+            val ytIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(ytIntent)
+            true
         } catch (e: Exception) {
             lastError = "Không mở được video: ${e.message}"
             false
