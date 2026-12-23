@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Bat buoc tu Android 11+ (targetSdk 34) de tim thay va mo SmartTube / YouTube TV -->
     <queries>
@@ -53,7 +54,18 @@
         <service
             android:name=".RemoteServerService"
             android:exported="false"
+            android:process=":srv"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".RestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="vn.hoangbach.smarttuberemote.RESTART_SRV" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".QrOverlayService"

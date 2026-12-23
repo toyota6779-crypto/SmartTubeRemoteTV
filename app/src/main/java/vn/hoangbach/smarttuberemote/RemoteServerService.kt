@@ -1,8 +1,14 @@
 package vn.hoangbach.smarttuberemote
 
+import android.app.AlarmManager
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.PendingIntentChannel
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.PendingIntentManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -137,6 +143,31 @@ class RemoteServerService : Service() {
         return START_STICKY
     }
 
+
+    private fun scheduleRevive(delayMs: Long = 3000L) {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(this, RestartReceiver::class.java).apply {
+                action = "vn.hoangbach.smarttuberemote.RESTART_SRV"
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else PendingIntent.FLAG_UPDATE_CURRENT
+            val pi = PendingIntent.getBroadcast(this, 777, intent, flags)
+            val triggerAt = System.currentTimeMillis() + delayMs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scheduleRevive(2000L)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         keepAlive = false
         reconnectThread?.interrupt()
@@ -144,6 +175,7 @@ class RemoteServerService : Service() {
         releaseLocks()
         server?.stop()
         isRunning = false
+        scheduleRevive(3000L)
         super.onDestroy()
     }
 
